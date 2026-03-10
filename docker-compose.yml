@@ -1,0 +1,73 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: pipeline-postgres
+    environment:
+      POSTGRES_DB: customer_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pipeline-assessment-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d customer_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pipeline-assessment-network
+
+  mock-server:
+    build:
+      context: ./mock-server
+      dockerfile: Dockerfile
+    image: pipeline-assessment-mock-server:latest
+    container_name: flask-mock-server
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./mock-server/data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - pipeline-assessment-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  pipeline-service:
+    build:
+      context: ./pipeline-service
+      dockerfile: Dockerfile
+    image: pipeline-assessment-pipeline-service:latest
+    container_name: fastapi-pipeline
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/customer_db
+      FLASK_API_URL: http://mock-server:5000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - pipeline-assessment-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-server:
+        condition: service_healthy
+
+volumes:
+  pipeline-assessment-postgres-data:
+
+networks:
+  pipeline-assessment-network:
+    driver: bridge
